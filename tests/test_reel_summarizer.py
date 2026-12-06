@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import pipeline
 import reel_summarizer as rs
 
 
@@ -345,10 +346,10 @@ class PipelineTest(unittest.TestCase):
             out = io.StringIO()
 
             with patch.object(rs, "download_reel", return_value=[str(video)]):
-                with patch.object(rs, "transcribe", return_value="hello"):
-                    with patch.object(rs, "extract_media_text", return_value="text"):
+                with patch.object(pipeline, "transcribe", return_value="hello"):
+                    with patch.object(pipeline, "extract_media_text", return_value="text"):
                         with patch.object(
-                            rs, "summarize", side_effect=RuntimeError("ollama down")
+                            pipeline, "summarize", side_effect=RuntimeError("ollama down")
                         ):
                             result = rs.process_url(
                                 "https://www.instagram.com/reel/ONE/",

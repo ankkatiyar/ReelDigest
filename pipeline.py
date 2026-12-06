@@ -619,24 +619,6 @@ def summarize(transcript, ocr_text, model, host, max_chars, num_gpu=-1,
 # Shared pipeline: download -> text -> summary
 # --------------------------------------------------------------------------
 
-# Indirection so callers that re-export these names (reel_summarizer) and
-# patch them there still intercept the pipeline's calls.
-def _engine():
-    import sys
-    return sys.modules.get("reel_summarizer", sys.modules[__name__])
-
-
-def _transcribe(model, path):
-    return _engine().transcribe(model, path)
-
-
-def _extract_media_text(path, reader, interval, max_frames, diff_threshold):
-    return _engine().extract_media_text(path, reader, interval, max_frames, diff_threshold)
-
-
-def _summarize(transcript, ocr_text, model, host, max_chars, num_gpu):
-    return _engine().summarize(transcript, ocr_text, model, host, max_chars, num_gpu)
-
 def process(url, temp_dir, whisper_model, ocr_reader,
             frame_interval, max_frames, diff_threshold, max_chars,
             ollama_model, ollama_host, ollama_num_gpu=-1,
@@ -682,11 +664,11 @@ def process(url, temp_dir, whisper_model, ocr_reader,
 
     for path in media_paths:
         if not captions and not is_image(path):
-            t = _transcribe(whisper_model, path)
+            t = transcribe(whisper_model, path)
             if t:
                 all_transcripts.append(t)
 
-        o = _extract_media_text(
+        o = extract_media_text(
             path, ocr_reader, frame_interval, max_frames, diff_threshold,
         )
         if o:
@@ -697,7 +679,7 @@ def process(url, temp_dir, whisper_model, ocr_reader,
     log(f"    transcript: {len(transcript)} chars | "
         f"on-screen text: {len(ocr_text)} chars")
 
-    summary = _summarize(
+    summary = summarize(
         transcript, ocr_text, ollama_model, ollama_host, max_chars, ollama_num_gpu,
     )
     return {
