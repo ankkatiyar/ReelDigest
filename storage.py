@@ -108,7 +108,8 @@ def init(db_path: str, csv_path: str) -> None:
                     started_at   TEXT,
                     finished_at  TEXT,
                     chat_id      INTEGER,
-                    embedding    BLOB
+                    embedding    BLOB,
+                    post_key     TEXT
                 )
                 """
             )
@@ -117,6 +118,25 @@ def init(db_path: str, csv_path: str) -> None:
                 conn.execute("ALTER TABLE summaries ADD COLUMN chat_id INTEGER")
             if "embedding" not in columns:
                 conn.execute("ALTER TABLE summaries ADD COLUMN embedding BLOB")
+            if "post_key" not in columns:
+                conn.execute("ALTER TABLE summaries ADD COLUMN post_key TEXT")
+
+            # Rows archived before the key column existed: fill it in, then
+            # index once the backfill has emptied the NULL set.
+            if conn.execute(
+                "SELECT 1 FROM summaries WHERE post_key IS NULL LIMIT 1"
+            ).fetchone():
+                todo = conn.execute(
+                    "SELECT job_id, url FROM summaries WHERE post_key IS NULL"
+                ).fetchall()
+                conn.executemany(
+                    "UPDATE summaries SET post_key = ? WHERE job_id = ?",
+                    [(rs.post_key(r[1]), r[0]) for r in todo],
+                )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_summaries_post_key "
+                "ON summaries (post_key)"
+            )
 
             conn.execute(
                 """
@@ -196,8 +216,9 @@ def persist(job) -> None:
                     INSERT OR REPLACE INTO summaries (
                         job_id, url, status, summary, transcript, ocr_text,
                         error, elapsed_s, retries_used,
-                        created_at, started_at, finished_at, chat_id, embedding
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        created_at, started_at, finished_at, chat_id, embedding,
+                        post_key
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         job.job_id, job.url, job.status, job.summary,
@@ -207,6 +228,7 @@ def persist(job) -> None:
                         job.created_at, job.started_at, job.finished_at,
                         getattr(job, "_chat_id", None),
                         None if vector is None else vector.tobytes(),
+                        rs.post_key(job.url),
                     ),
                 )
                 if job.status == "done":
@@ -379,9 +401,9 @@ def search(chat_id: int, query: str, limit: int = 5) -> list[dict]:
 def find_done(chat_id: int, url: str):
     """Return that chat's finished summary of the same post as url, or None.
 
-    Matches on rs.post_key, so a link with different tracking params still
-    hits. Scans the chat's done rows in Python rather than adding a key
-    column — the archive is small and this needs no migration. Never raises.
+    Matches on the indexed post_key, so a link with different tracking params
+    still hits. Rows with no stored key (should be none after init()'s
+    backfill) fall through to comparing rs.post_key on the URL. Never raises.
     """
     if not _db_path:
         return None
@@ -390,7 +412,7 @@ def find_done(chat_id: int, url: str):
         with _connect() as conn:
             rows = conn.execute(
                 """
-                SELECT url, summary, elapsed_s, finished_at
+                SELECT job_id, url, summary, elapsed_s, finished_at, post_key
                 FROM summaries
                 WHERE status = 'done'
                   AND (chat_id = ? OR chat_id IS NULL)
@@ -399,8 +421,12 @@ def find_done(chat_id: int, url: str):
                 (chat_id,),
             ).fetchall()
         for row in rows:
-            if rs.post_key(row["url"]) == key:
-                return dict(row)
+            if row["post_key"] is None:
+                if rs.post_key(row["url"]) != key:
+                    continue
+            elif row["post_key"] != key:
+                continue
+            return {k: row[k] for k in ("url", "summary", "elapsed_s", "finished_at")}
         return None
     except Exception as exc:
         log.exception("Failed to look up %s in the archive: %s", url, exc)

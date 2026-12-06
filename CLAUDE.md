@@ -111,8 +111,10 @@ specifically for working preferences, conventions, and Git rules.
   `server._find_active_job` (already queued/running) and `storage.find_done`
   (already archived) before submitting, both matching on
   `rs.post_key` — the Instagram shortcode / YouTube id, so tracking params
-  don't defeat it. Failed jobs may retry. The REST `POST /summarize` does
-  not dedupe.
+  don't defeat it. `storage.find_done` matches the archived rows' stored
+  `post_key` column (indexed; `init()` adds, backfills and indexes it on an
+  existing DB); only rows without one fall back to re-parsing the URL.
+  Failed jobs may retry. The REST `POST /summarize` does not dedupe.
 - **The bot keeps the Telegram backlog** (`drop_pending_updates=False`), so
   links sent while the server was off are processed on startup. Telegram
   only holds them ~24h; older ones must be forwarded again. Bots can't read
