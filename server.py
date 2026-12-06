@@ -38,6 +38,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 
+import pipeline
 import reel_summarizer as rs
 import storage
 
@@ -175,60 +176,23 @@ def _run_job(job: Job) -> None:
         # The server outlives Windows temp cleanup (Storage Sense etc.), which
         # deletes the dir created at import time.
         os.makedirs(_temp_dir, exist_ok=True)
-        media_paths, retries = rs.run_with_retries(
-            lambda: rs.download_reel(
-                job.url, _temp_dir,
-                retries=3, socket_timeout=DL_TIMEOUT,
-                cookies={"instagram": INSTAGRAM_COOKIES, "facebook": FACEBOOK_COOKIES},
-                max_duration=MAX_DURATION or None,
-            ),
-            attempts=DL_ATTEMPTS,
-            delay=RETRY_DELAY,
-            label="download",
+        result = pipeline.process(
+            job.url, _temp_dir, _whisper_model, _ocr_reader,
+            FRAME_INTERVAL, MAX_FRAMES, DIFF_THRESHOLD, MAX_CHARS,
+            OLLAMA_MODEL, OLLAMA_HOST, OLLAMA_NUM_GPU,
+            cookies={"instagram": INSTAGRAM_COOKIES, "facebook": FACEBOOK_COOKIES},
+            max_duration=MAX_DURATION or None,
+            ytdlp_retries=3, socket_timeout=DL_TIMEOUT,
+            download_attempts=DL_ATTEMPTS, retry_delay=RETRY_DELAY,
+            caption_langs=CAPTION_LANGS,
         )
-        job.retries_used = retries
-
-        all_transcripts, all_ocr = [], []
-
-        # YouTube: use existing captions if available, skipping Whisper entirely.
-        captions = ""
-        if rs.detect_platform(job.url) == "youtube":
-            job.current_step = "transcribing"
-            captions = rs.fetch_captions(
-                job.url, _temp_dir, langs=CAPTION_LANGS, timeout=DL_TIMEOUT,
-            )
-            if captions:
-                all_transcripts.append(captions)
-
-        for path in media_paths:
-            if not captions:
-                job.current_step = "transcribing"
-                if not rs.is_image(path):
-                    t = rs.transcribe(_whisper_model, path)
-                    if t:
-                        all_transcripts.append(t)
-
-            job.current_step = "ocr"
-            o = rs.extract_media_text(
-                path, _ocr_reader,
-                FRAME_INTERVAL, MAX_FRAMES, DIFF_THRESHOLD,
-            )
-            if o:
-                all_ocr.append(o)
-
-        transcript = " ".join(all_transcripts)
-        ocr_text   = "\n---\n".join(all_ocr)
-        job._transcript = transcript
-        job._ocr_text   = ocr_text
-
-        job.current_step = "summarizing"
-        summary = rs.summarize(
-            transcript, ocr_text,
-            OLLAMA_MODEL, OLLAMA_HOST, MAX_CHARS, OLLAMA_NUM_GPU,
-        )
+        media_paths     = result["media_paths"]
+        job.retries_used = result["retries_used"]
+        job._transcript  = result["transcript"]
+        job._ocr_text    = result["ocr_text"]
 
         job.status       = "done"
-        job.summary      = summary
+        job.summary      = result["summary"]
         job.current_step = None
         job.elapsed_s    = round(time.time() - t0, 1)
         job.finished_at  = _now()
@@ -236,6 +200,7 @@ def _run_job(job: Job) -> None:
     except Exception as exc:
         job.status       = "failed"
         job.error        = rs.short_reason(exc)
+        job.retries_used = getattr(exc, "_retries_used", 0) or 0
         job.current_step = None
         job.elapsed_s    = round(time.time() - t0, 1)
         job.finished_at  = _now()
