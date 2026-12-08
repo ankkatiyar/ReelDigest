@@ -75,6 +75,7 @@ class StorageBaseline(unittest.TestCase):
                 "job_id", "url", "status", "summary", "transcript", "ocr_text",
                 "error", "elapsed_s", "retries_used", "created_at", "started_at",
                 "finished_at", "chat_id", "embedding", "post_key",
+                "transcript_segments",
             ],
         )
         tables = {r[0] for r in self._query(

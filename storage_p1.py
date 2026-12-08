@@ -573,7 +573,8 @@ def rollback(db_path, backup_path):
 
 # ----------------------------------------------------------- finalization --
 def finalize_job(job_id, outcome, *, summary=None, error=None,
-                 transcript=None, ocr_text=None, url=None, post_key=None,
+                 transcript=None, transcript_segments=None,
+                 ocr_text=None, url=None, post_key=None,
                  elapsed_s=None, finished_at=None, db_path=None, permanent=False, persist_attempts=None):
     """Settle a job's current attempt; idempotent and duplicate-safe.
 
@@ -594,6 +595,7 @@ def finalize_job(job_id, outcome, *, summary=None, error=None,
       here, so re-finalizing does not move the original start time.
     """
     finished_at = finished_at or _now()
+    segments_json = None if transcript_segments is None else json.dumps(transcript_segments)
     # The embedding is a slow Ollama call, so it is computed before the write
     # transaction opens. The transaction still writes the job and its summary
     # together, so completion is never split from persistence.
@@ -636,26 +638,33 @@ def finalize_job(job_id, outcome, *, summary=None, error=None,
             elif not (summary or "").strip():
                 raise ValueError("successful completion without a summary")
 
+        summary_columns = [r[1] for r in conn.execute("PRAGMA table_info(summaries)")]
+        insert_columns = [
+            "job_id", "url", "status", "summary", "transcript", "ocr_text", "error",
+            "elapsed_s", "retries_used", "created_at", "started_at", "finished_at",
+            "chat_id", "embedding", "post_key", "owner_id", "kept_job_id",
+        ]
+        values = [
+            job_id, url, status, summary, transcript, ocr_text, error,
+            elapsed_s, max(0, job["attempts"] - 1), job["created_at"], job["started_at"],
+            finished_at, _telegram_chat_id(conn, user_id),
+            embedding if status == "done" else None, post_key, user_id, kept,
+        ]
+        update_columns = [
+            "url", "status", "summary", "transcript", "ocr_text", "error",
+            "elapsed_s", "retries_used", "finished_at", "embedding", "post_key", "kept_job_id",
+        ]
+        if "transcript_segments" in summary_columns:
+            insert_columns.append("transcript_segments")
+            values.append(segments_json)
+            if segments_json is not None:
+                update_columns.append("transcript_segments")
+        updates = ", ".join(f"{column}=excluded.{column}" for column in update_columns)
         conn.execute(
-            """
-            INSERT INTO summaries (
-                job_id, url, status, summary, transcript, ocr_text, error,
-                elapsed_s, retries_used, created_at, started_at, finished_at,
-                chat_id, embedding, post_key, owner_id, kept_job_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (job_id) DO UPDATE SET
-                url = excluded.url, status = excluded.status,
-                summary = excluded.summary, transcript = excluded.transcript,
-                ocr_text = excluded.ocr_text, error = excluded.error,
-                elapsed_s = excluded.elapsed_s, retries_used = excluded.retries_used,
-                finished_at = excluded.finished_at, embedding = excluded.embedding,
-                post_key = excluded.post_key, kept_job_id = excluded.kept_job_id
-            """,
-            (job_id, url, status, summary, transcript, ocr_text, error,
-             elapsed_s, max(0, job["attempts"] - 1), job["created_at"], job["started_at"],
-             finished_at, _telegram_chat_id(conn, user_id),
-             embedding if status == "done" else None,
-             post_key, user_id, kept),
+            f"INSERT INTO summaries ({', '.join(insert_columns)}) "
+            f"VALUES ({', '.join('?' * len(insert_columns))}) "
+            f"ON CONFLICT(job_id) DO UPDATE SET {updates}",
+            values,
         )
 
         if status == "done":

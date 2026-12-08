@@ -454,6 +454,27 @@ def transcribe(model, video_path):
         return ""
 
 
+def transcribe_with_evidence(model, video_path):
+    """Return plain transcript and timestamped Whisper segments for one video."""
+    try:
+        segments, _info = model.transcribe(
+            video_path, beam_size=5, vad_filter=True
+        )
+        evidence = []
+        for segment in segments:
+            text = segment.text.strip()
+            if text:
+                evidence.append({
+                    "text": text,
+                    "start": float(segment.start),
+                    "end": float(segment.end),
+                })
+        return " ".join(s["text"] for s in evidence), evidence
+    except Exception as e:
+        log(f"    ! transcription failed ({e}); continuing without audio text")
+        return "", []
+
+
 # --------------------------------------------------------------------------
 # Step 3: on-screen text (OCR)
 # --------------------------------------------------------------------------
@@ -628,7 +649,7 @@ def process(url, temp_dir, whisper_model, ocr_reader,
             media_paths=None):
     """Run the whole pipeline for one post and return a dict:
 
-        summary, transcript, ocr_text, media_paths, retries_used
+        summary, transcript, transcript_segments, ocr_text, media_paths, retries_used
 
     Caller owns the downloaded files (they are left on disk for cleanup).
     Pass media_paths to skip the download step (already fetched).
@@ -651,7 +672,7 @@ def process(url, temp_dir, whisper_model, ocr_reader,
             raise
         log(f"    downloaded {len(media_paths)} file(s)")
 
-    all_transcripts, all_ocr = [], []
+    all_transcripts, all_ocr, all_segments = [], [], []
 
     # YouTube: use existing captions if available, skipping Whisper entirely.
     captions = ""
@@ -664,9 +685,11 @@ def process(url, temp_dir, whisper_model, ocr_reader,
 
     for path in media_paths:
         if not captions and not is_image(path):
-            t = transcribe(whisper_model, path)
+            t, segments = transcribe_with_evidence(whisper_model, path)
             if t:
                 all_transcripts.append(t)
+                all_segments.extend({"media_index": len(all_transcripts) - 1, **s}
+                                    for s in segments)
 
         o = extract_media_text(
             path, ocr_reader, frame_interval, max_frames, diff_threshold,
@@ -685,6 +708,7 @@ def process(url, temp_dir, whisper_model, ocr_reader,
     return {
         "summary": summary,
         "transcript": transcript,
+        "transcript_segments": all_segments,
         "ocr_text": ocr_text,
         "media_paths": media_paths,
         "retries_used": retries_used,

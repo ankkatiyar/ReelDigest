@@ -73,11 +73,15 @@ class LegacyModeTest(_Base):
             [])
 
     def test_persist_writes_summary_and_csv(self):
+        job = _job()
+        job._transcript_segments = [{"text": "t", "start": 0.0, "end": 1.0}]
         with patch.object(storage, "embed", return_value=DOC):
-            storage.persist(_job())
+            storage.persist(job)
         self.assertEqual(
             self._query("SELECT job_id, status, summary, chat_id FROM summaries"),
             [("j1", "done", "canonical", 42)])
+        self.assertIn('"start": 0.0',
+                      self._query("SELECT transcript_segments FROM summaries")[0][0])
         self.assertEqual(self._query("SELECT summary FROM summaries_fts"),
                          [("canonical",)])
         self.assertEqual(len(self._csv_rows()), 2)
@@ -112,9 +116,13 @@ class P1ModeTest(_Base):
 
     def test_persist_settles_the_job_row(self):
         self._queue()
+        job = _job()
+        job._transcript_segments = [{"text": "t", "start": 0.0, "end": 1.0}]
         with patch.object(storage, "embed", return_value=DOC):
-            settled = storage.persist(_job())
+            settled = storage.persist(job)
         self.assertEqual(settled, {"committed": True, "backoff_s": None})
+        self.assertIn('"end": 1.0',
+                      self._query("SELECT transcript_segments FROM summaries")[0][0])
         self.assertEqual(
             self._query("SELECT status, summary_id, finished_at FROM jobs"),
             [("done", "j1", "2026-12-06T00:01:00+00:00")])

@@ -303,6 +303,37 @@ class OllamaAndSummaryTest(unittest.TestCase):
 
 
 class PipelineTest(unittest.TestCase):
+    def test_transcribe_keeps_plain_text_and_returns_timestamped_segments(self):
+        segments = iter([
+            types.SimpleNamespace(text=" Hello ", start=0.0, end=1.25),
+            types.SimpleNamespace(text="world", start=1.25, end=2.5),
+            types.SimpleNamespace(text="   ", start=2.5, end=3.0),
+        ])
+        model = types.SimpleNamespace(transcribe=lambda *a, **k: (segments, None))
+        text, evidence = pipeline.transcribe_with_evidence(model, "video.mp4")
+        self.assertEqual(text, "Hello world")
+        self.assertEqual(evidence, [
+            {"text": "Hello", "start": 0.0, "end": 1.25},
+            {"text": "world", "start": 1.25, "end": 2.5},
+        ])
+
+    def test_process_returns_transcript_segments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "video.mp4"
+            video.write_bytes(b"video")
+            evidence = [{"text": "Hello", "start": 0.0, "end": 1.0}]
+            with patch.object(pipeline, "transcribe_with_evidence", return_value=("Hello", evidence)), \
+                    patch.object(pipeline, "extract_media_text", return_value="ocr"), \
+                    patch.object(pipeline, "summarize", return_value="summary"):
+                result = pipeline.process(
+                    "https://www.instagram.com/reel/ONE/", tmp, None, None,
+                    2.0, 5, 8.0, 1000, "mistral", "http://localhost:11434",
+                    media_paths=[str(video)],
+                )
+            self.assertEqual(result["transcript"], "Hello")
+            self.assertEqual(result["transcript_segments"],
+                             [{"media_index": 0, **evidence[0]}])
+
     def _args(self, temp_dir):
         return types.SimpleNamespace(
             temp_dir_path=temp_dir,

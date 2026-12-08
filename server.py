@@ -105,6 +105,7 @@ class Job:
     _cycle:      int         = field(default=0, repr=False, compare=False)
     pipeline_retries_used: int = field(default=0, repr=False, compare=False)
     processing_attempts: int = field(default=0, repr=False, compare=False)
+    _transcript_segments: list = field(default_factory=list, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -112,6 +113,7 @@ class Job:
         d["processing_attempts"] = self.attempts
         d.pop("_notify", None)
         d.pop("_transcript", None)
+        d.pop("_transcript_segments", None)
         d.pop("_ocr_text", None)
         d.pop("_chat_id", None)
         d.pop("_permanent", None)
@@ -227,6 +229,7 @@ def _run_job(job: Job) -> None:
         job.retries_used = result["retries_used"]
         job.pipeline_retries_used = result["retries_used"]
         job._transcript  = result["transcript"]
+        job._transcript_segments = result.get("transcript_segments", [])
         job._ocr_text    = result["ocr_text"]
 
         job.summary      = result["summary"]
@@ -259,7 +262,9 @@ def _run_job(job: Job) -> None:
         import recovery
         staged = recovery.stage_result(job.job_id, job._cycle, job.attempts, {
             "outcome": outcome, "summary": job.summary, "error": job.error,
-            "transcript": job._transcript, "ocr_text": job._ocr_text,
+            "transcript": job._transcript,
+            "transcript_segments": job._transcript_segments,
+            "ocr_text": job._ocr_text,
             "elapsed_s": job.elapsed_s, "finished_at": job.finished_at,
             "permanent": job._permanent,
         }, storage._db_path)
@@ -383,6 +388,7 @@ def _recover_staged_jobs() -> None:
                   summary=row.get("summary"), error=row.get("error"),
                   elapsed_s=row.get("elapsed_s"), finished_at=row.get("finished_at"),
                   _transcript=row.get("transcript"), _ocr_text=row.get("ocr_text"),
+                  _transcript_segments=row.get("transcript_segments", []),
                   _permanent=row.get("permanent", False))
         job._staged_outcome = row.get("outcome", "done")
         with _jobs_lock:

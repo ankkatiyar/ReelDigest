@@ -125,6 +125,8 @@ def init(db_path: str, csv_path: str) -> None:
                 conn.execute("ALTER TABLE summaries ADD COLUMN embedding BLOB")
             if "post_key" not in columns:
                 conn.execute("ALTER TABLE summaries ADD COLUMN post_key TEXT")
+            if "transcript_segments" not in columns:
+                conn.execute("ALTER TABLE summaries ADD COLUMN transcript_segments TEXT")
 
             # Rows archived before the key column existed: fill it in, then
             # index once the backfill has emptied the NULL set.
@@ -264,8 +266,8 @@ def persist(job, outcome: Optional[str] = None) -> dict:
                         job_id, url, status, summary, transcript, ocr_text,
                         error, elapsed_s, retries_used,
                         created_at, started_at, finished_at, chat_id, embedding,
-                        post_key
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        post_key, transcript_segments
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         job.job_id, job.url, outcome, job.summary,
@@ -276,6 +278,7 @@ def persist(job, outcome: Optional[str] = None) -> dict:
                         getattr(job, "_chat_id", None),
                         None if vector is None else vector.tobytes(),
                         rs.post_key(job.url),
+                        _segments_json(getattr(job, "_transcript_segments", None)),
                     ),
                 )
                 if outcome == "done":
@@ -309,6 +312,7 @@ def _settle_p1(job, outcome: str) -> dict:
         summary=job.summary,
         error=job.error,
         transcript=getattr(job, "_transcript", None),
+        transcript_segments=getattr(job, "_transcript_segments", None),
         ocr_text=getattr(job, "_ocr_text", None),
         url=job.url,
         post_key=rs.post_key(job.url),
@@ -317,6 +321,13 @@ def _settle_p1(job, outcome: str) -> dict:
         db_path=_db_path,
         permanent=getattr(job, "_permanent", False),
     )
+
+
+def _segments_json(segments) -> Optional[str]:
+    if segments is None:
+        return None
+    import json
+    return json.dumps(segments)
 
 
 def _append_csv(job, outcome: str) -> None:

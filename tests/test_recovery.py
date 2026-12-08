@@ -109,6 +109,21 @@ class RecoveryTest(unittest.TestCase):
         self.assertTrue(result["committed"])
         c=sqlite3.connect(self.db); self.assertEqual(c.execute("SELECT status FROM jobs").fetchone()[0],"done"); c.close()
 
+    def test_staged_transcript_segments_survive_restart(self):
+        import server, storage
+        evidence = [{"media_index": 0, "text": "t", "start": 0.0, "end": 1.0}]
+        storage.init(self.db,str(Path(self.tmp.name)/"segments.csv"))
+        recovery.stage_result("j",0,1,{"outcome":"done","summary":"saved","transcript":"t","transcript_segments":evidence,"ocr_text":"o","elapsed_s":1,"finished_at":p1._now()},self.db)
+        server._recover_staged_jobs()
+        job = server._jobs["j"]
+        self.assertEqual(job._transcript_segments, evidence)
+        with patch("storage_p1._embed_bytes",return_value=None):
+            self.assertTrue(recovery.retry_persist(job,self.db)["committed"])
+        c=sqlite3.connect(self.db)
+        stored=c.execute("SELECT transcript_segments FROM summaries WHERE job_id='j'").fetchone()[0]
+        c.close()
+        self.assertEqual(json.loads(stored), evidence)
+
     def test_outbox_permanent_failure_and_retry_limit(self):
         recovery.enqueue_notification(self.job,self.db)
         for attempt in range(1,6):

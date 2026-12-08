@@ -15,6 +15,8 @@ def ensure_schema(db_path):
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_active ON jobs(user_id,post_key) WHERE status IN ('queued','processing','retry_wait','finalizing')")
         if not p1._has_column(conn, "jobs", "persist_attempts"):
             conn.execute("ALTER TABLE jobs ADD COLUMN persist_attempts INTEGER NOT NULL DEFAULT 0")
+        if not p1._has_column(conn, "summaries", "transcript_segments"):
+            conn.execute("ALTER TABLE summaries ADD COLUMN transcript_segments TEXT")
         conn.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('accepting_submissions','1')")
         conn.commit()
     finally:
@@ -126,7 +128,9 @@ def retry_persist(job, db_path):
     finally:
         conn.close()
     try:
-        result = p1.finalize_job(job.job_id, "success" if getattr(job,"_staged_outcome","done") == "done" else "failure", summary=job.summary, error=job.error, transcript=job._transcript, ocr_text=job._ocr_text, url=job.url, post_key=__import__('reel_summarizer').post_key(job.url), elapsed_s=job.elapsed_s, finished_at=job.finished_at, db_path=db_path, permanent=job._permanent, persist_attempts=attempts)
+        result = p1.finalize_job(job.job_id, "success" if getattr(job,"_staged_outcome","done") == "done" else "failure", summary=job.summary, error=job.error, transcript=job._transcript,
+                 transcript_segments=getattr(job, "_transcript_segments", None),
+                 ocr_text=job._ocr_text, url=job.url, post_key=__import__('reel_summarizer').post_key(job.url), elapsed_s=job.elapsed_s, finished_at=job.finished_at, db_path=db_path, permanent=job._permanent, persist_attempts=attempts)
         return {"committed": True, "backoff_s": result.get("backoff_s")}
     except Exception:
         delay = PERSIST_BACKOFF[min(attempts, len(PERSIST_BACKOFF)-1)] if attempts < len(PERSIST_BACKOFF) else None

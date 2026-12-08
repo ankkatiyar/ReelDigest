@@ -8,6 +8,12 @@ Updated: 2026-12-08.
   submission completed and notified.
 - Baseline regression suite: 176 tests passed on 2026-12-08.
 - Baseline source: pushed at commit `e16cc18`.
+- Archive inventory (read-only, 2026-12-08): 203 archived rows; 201 completed and
+  2 failed. All 201 completed items have a source URL, post key and OCR text;
+  172 also have transcript text. Platforms: 183 Instagram, 15 Facebook and
+  3 YouTube. Existing rows have no persisted media paths or timestamped
+  transcript segments, so initial backfill can use stored text without promising
+  timestamp citations for legacy items.
 - Enrichment evaluation dataset: not yet created.
 - Enrichment model benchmark: not yet run.
 - Web library retrieval benchmark: not yet run.

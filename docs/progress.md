@@ -2,7 +2,21 @@
 
 Updated: 2026-12-08 (UTC).
 
-## Current phase: Phase 0 baseline
+## Current phase: evidence readiness complete in development
+
+Archive inventory: 203 rows (201 completed, 2 failed); every completed item has
+OCR text, a source URL and post key, and 172 have transcripts. No legacy item
+has persisted media paths or timestamped segments. Timestamp capture is now
+implemented for new processing and survives staged-result restart recovery.
+The additive column is installed at startup; legacy records remain valid.
+Full suite: 179 tests pass. Scratch migration/persistence verification passed
+on a read-only copy of the live archive. Production restart/deployment is not
+part of this development step.
+
+Next: select 15–20 representative items, propose the bounded taxonomy and
+benchmark two local models before implementing enrichment.
+
+## Previous phase: Phase 0 baseline
 
 | Item | Status | Evidence |
 |---|---|---|
