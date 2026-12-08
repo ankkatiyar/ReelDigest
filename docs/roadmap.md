@@ -5,6 +5,11 @@ Last updated: 2026-12-08. Target release: 2026-12-26. Contingency: 2026-12-27.
 Dates are working targets, not evidence of completion. A phase is complete only
 when its deliverable works and its verification is recorded.
 
+Product scope is defined in `product-vision.md`; implementation status belongs
+in `progress.md`, accepted choices in `decisions.md`, defects and schedule risks
+in `issues.md`, and measurements in `evaluation.md`. Deployment evidence belongs
+in `deployment.md`. Record surprising platform or model behaviour in `quirks.md`.
+
 ## Phase 0 — Production baseline (completed)
 
 Target: 2026-12-09; completed: 2026-12-08.
