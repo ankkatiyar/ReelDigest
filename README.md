@@ -198,6 +198,15 @@ Without it, search silently falls back to keyword-only matching (it never
 fails a job). Existing summaries are embedded automatically in the background
 the next time the server starts.
 
+## Project documentation for developers and AI assistants
+
+Start with `docs/product-vision.md` and `docs/roadmap.md` for product direction
+and delivery milestones. `docs/progress.md` tracks current work;
+`docs/decisions.md`, `docs/issues.md` and `docs/quirks.md` record decisions,
+risks and operational findings. `docs/deployment.md` contains production state;
+`docs/evaluation.md` tracks benchmarks and acceptance evidence. Keep these
+records current rather than relying on chat history.
+
 ## P1 migration and recovery
 
 The deployed archive uses the P1 schema. `storage_p1.py` is the one-shot
