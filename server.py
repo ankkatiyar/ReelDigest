@@ -22,6 +22,7 @@ Config (all via environment variables — see .env.example):
 """
 
 import asyncio
+import logging
 import os
 import queue
 import tempfile
@@ -34,13 +35,16 @@ from datetime import datetime
 from typing import Callable, Optional
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, field_validator
 
 import pipeline
 import reel_summarizer as rs
 import storage
+import storage_p1
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Config  (env-var driven, defaults tuned for weak CPU hardware)
@@ -91,13 +95,28 @@ class Job:
     _transcript: Optional[str] = field(default=None, repr=False, compare=False)
     _ocr_text:   Optional[str] = field(default=None, repr=False, compare=False)
     _chat_id:    Optional[int] = field(default=None, repr=False, compare=False)
+    # Set when the failure is permanent (the URL can never be processed), so
+    # the archive must not schedule an automatic retry for it.
+    _permanent:  bool        = field(default=False, repr=False, compare=False)
+    # Attempts used, and proof the archive committed — set at finalization for
+    # the notifier, which must not announce a result the database lacks.
+    attempts:    int         = field(default=0, repr=False, compare=False)
+    _committed:  bool        = field(default=False, repr=False, compare=False)
+    _cycle:      int         = field(default=0, repr=False, compare=False)
+    pipeline_retries_used: int = field(default=0, repr=False, compare=False)
+    processing_attempts: int = field(default=0, repr=False, compare=False)
 
     def to_dict(self) -> dict:
         d = asdict(self)
+        d["pipeline_retries_used"] = self.retries_used
+        d["processing_attempts"] = self.attempts
         d.pop("_notify", None)
         d.pop("_transcript", None)
         d.pop("_ocr_text", None)
         d.pop("_chat_id", None)
+        d.pop("_permanent", None)
+        d.pop("attempts", None)
+        d.pop("_committed", None)
         return d
 
 
@@ -108,6 +127,8 @@ class Job:
 _jobs: dict[str, Job]  = {}
 _jobs_lock             = threading.Lock()
 _job_queue: queue.Queue = queue.Queue()
+# Job ids with a retry timer running, so a job is never queued twice.
+_pending_retries: set[str] = set()
 
 _models_ready          = threading.Event()
 _models_error: Optional[str] = None
@@ -161,16 +182,32 @@ def _load_models() -> None:
 # ---------------------------------------------------------------------------
 
 def _run_job(job: Job) -> None:
-    """Execute the full pipeline for one job. Mutates job in place.
-    Handles both single reels and multi-slide carousel posts."""
+    """Run one attempt for a job and settle it durably. Mutates job in place.
+
+    Handles both single reels and multi-slide carousel posts. Completion
+    callbacks fire only when the result is terminal AND the archive write
+    committed; a retry waiting out its backoff is neither.
+    """
     global _active_job_id
     t0          = time.time()
     media_paths = []
     _active_job_id = job.job_id
 
+    if storage.p1_mode():
+        started = storage_p1.begin_attempt(job.job_id)
+        if started["result"] != "started":
+            _handle_begin_refusal(job, started)
+            _active_job_id = None
+            return
+        job.started_at = started["started_at"]
+        job.attempts = started["attempts"]
+        job.processing_attempts = started["attempts"]
+        job._cycle = started["cycle"]
+
     try:
         job.status     = "processing"
-        job.started_at = _now()
+        job.started_at = job.started_at or _now()
+        outcome        = "done"
 
         job.current_step = "downloading"
         # The server outlives Windows temp cleanup (Storage Sense etc.), which
@@ -188,18 +225,19 @@ def _run_job(job: Job) -> None:
         )
         media_paths     = result["media_paths"]
         job.retries_used = result["retries_used"]
+        job.pipeline_retries_used = result["retries_used"]
         job._transcript  = result["transcript"]
         job._ocr_text    = result["ocr_text"]
 
-        job.status       = "done"
         job.summary      = result["summary"]
         job.current_step = None
         job.elapsed_s    = round(time.time() - t0, 1)
         job.finished_at  = _now()
 
     except Exception as exc:
-        job.status       = "failed"
+        outcome          = "failed"
         job.error        = rs.short_reason(exc)
+        job._permanent   = _is_permanent_failure(job)
         job.retries_used = getattr(exc, "_retries_used", 0) or 0
         job.current_step = None
         job.elapsed_s    = round(time.time() - t0, 1)
@@ -214,17 +252,64 @@ def _run_job(job: Job) -> None:
                 except OSError:
                     pass
 
-    # Archive the finished job (SQLite + CSV) before notifying anyone
-    storage.persist(job)
+    # Archive the finished attempt (SQLite + CSV) before notifying anyone. The
+    # job stays 'processing' until the archive commits, so a poller can never
+    # see a result the database does not hold.
+    if storage.p1_mode():
+        import recovery
+        staged = recovery.stage_result(job.job_id, job._cycle, job.attempts, {
+            "outcome": outcome, "summary": job.summary, "error": job.error,
+            "transcript": job._transcript, "ocr_text": job._ocr_text,
+            "elapsed_s": job.elapsed_s, "finished_at": job.finished_at,
+            "permanent": job._permanent,
+        }, storage._db_path)
+        if not staged["staged"]:
+            job.status = "finalizing"
+            return
+        job._staged_outcome = outcome
+        job._use_staged_persist = True
+        settled = storage.persist(job, outcome=outcome)
+        if not settled["committed"]:
+            job.status = "finalizing"
+            if settled.get("backoff_s"):
+                _schedule_persist_retry(job.job_id, settled["backoff_s"])
+            return
+    else:
+        settled = storage.persist(job, outcome=outcome)
 
-    # Fire completion callbacks (Phase 2 Telegram bot plugs in here)
+    if not settled["committed"]:
+        # The attempt is still open in the database and nobody has been told
+        # the job finished, so recover_interrupted() picks it up on the next
+        # start instead of the result being silently lost.
+        job.status = "failed"
+        job.error  = job.error or "archive write failed"
+        log.error("Job %s is settled in memory but not in the archive; "
+                  "leaving it for recovery.", job.job_id)
+        return
+
+    if settled["backoff_s"]:
+        # A retryable failure: the job is not finished, it is waiting.
+        job.status = "pending"
+        _schedule_retry(job.job_id, settled["backoff_s"] + 1)
+        log.info("Job %s failed this attempt; retrying in %ss.",
+                 job.job_id, settled["backoff_s"])
+        return
+
+    job.status = outcome
+    # Evidence for the notifier that the archive really holds this result.
+    job._committed = True
+    if storage.p1_mode():
+        settled_row = storage_p1.jobs_for_owner(limit=1)
+        row = next((r for r in settled_row
+                    if r["job_id"] == job.job_id), None)
+        if row:
+            job.attempts = row["attempts"]
+
     for cb in _completion_callbacks:
         try:
             cb(job)
         except Exception:
             pass
-
-    # Also fire any per-job notify (set by caller at submit time)
     if job._notify:
         try:
             job._notify(job)
@@ -232,15 +317,125 @@ def _run_job(job: Job) -> None:
             pass
 
 
+def _handle_begin_refusal(job: Job, refused: dict) -> None:
+    """The archive refused an attempt; it — not the worker — knows the state."""
+    reason = refused.get("reason")
+    if reason == "backoff_pending":
+        _schedule_retry(job.job_id, 5)
+    else:
+        log.warning("Not running job %s: %s", job.job_id, reason)
+
+
+def _schedule_persist_retry(job_id: str, delay_s: float) -> None:
+    def _fire():
+        with _jobs_lock:
+            job = _jobs.get(job_id)
+        if job:
+            settled = storage.persist(job, outcome=getattr(job, "_staged_outcome", "done"))
+            if settled.get("backoff_s"):
+                job.status = "pending"
+                _schedule_retry(job_id, settled["backoff_s"] + 1)
+            elif settled.get("committed"):
+                job.status = getattr(job, "_staged_outcome", "done")
+                job._committed = True
+            elif settled.get("persist_exhausted"):
+                job.status = "finalizing"
+    timer = threading.Timer(delay_s, _fire)
+    timer.daemon = True
+    timer.start()
+
+
+def _persist_maintenance() -> None:
+    while True:
+        time.sleep(300)
+        try:
+            _recover_staged_jobs()
+        except Exception:
+            log.exception("Staged-result maintenance failed")
+
+
+def _schedule_retry(job_id: str, delay_s: float) -> None:
+    """Put the job back on the queue after its backoff — no DB polling."""
+    with _jobs_lock:
+        if job_id in _pending_retries:
+            return
+        _pending_retries.add(job_id)
+
+    def _fire() -> None:
+        with _jobs_lock:
+            _pending_retries.discard(job_id)
+        _job_queue.put(job_id)
+
+    timer = threading.Timer(max(delay_s, 0), _fire)
+    timer.daemon = True
+    timer.start()
+
+
+def _is_permanent_failure(job: Job) -> bool:
+    """A failure retrying cannot fix: the URL is not one this app can process."""
+    return not rs.is_supported_url(job.url)
+
+
+def _recover_staged_jobs() -> None:
+    import recovery
+    for row in recovery.resume_exhausted(storage._db_path):
+        job = Job(job_id=row["job_id"], url=row["url"], status="finalizing",
+                  summary=row.get("summary"), error=row.get("error"),
+                  elapsed_s=row.get("elapsed_s"), finished_at=row.get("finished_at"),
+                  _transcript=row.get("transcript"), _ocr_text=row.get("ocr_text"),
+                  _permanent=row.get("permanent", False))
+        job._staged_outcome = row.get("outcome", "done")
+        with _jobs_lock:
+            _jobs[job.job_id] = job
+        _schedule_persist_retry(job.job_id, 0)
+
+
+def _recover_jobs() -> None:
+    """Re-enqueue what the previous process left open (P1 mode only).
+
+    recover_interrupted() settles the rows, active_job_rows() says which are
+    ready now and how long each remaining backoff still has to run.
+    """
+    try:
+        report = storage_p1.recover_interrupted()
+        rows = storage_p1.active_job_rows()
+    except Exception as exc:
+        log.exception("Startup recovery failed; open jobs stay for the next "
+                      "restart: %s", exc)
+        return
+    if report["failed"]:
+        log.warning("Jobs that ran out of attempts: %s", report["failed"])
+    for row in rows:
+        job = Job(job_id=row["job_id"], url=row["url"], status="pending",
+                  created_at=row["created_at"])
+        with _jobs_lock:
+            _evict_old_jobs()
+            _jobs[job.job_id] = job
+        if row["retry_in_s"]:
+            log.info("Job %s waits %ss for its backoff.",
+                     job.job_id, row["retry_in_s"])
+            _schedule_retry(job.job_id, row["retry_in_s"] + 1)
+        else:
+            _job_queue.put(job.job_id)
+    if rows:
+        log.info("Recovered %d open job(s): %s", len(rows),
+                 [r["job_id"] for r in rows])
+
+
 def _worker() -> None:
     _models_ready.wait()
     while True:
         job_id = _job_queue.get()
-        with _jobs_lock:
-            job = _jobs.get(job_id)
-        if job:
-            _run_job(job)
-        _job_queue.task_done()
+        try:
+            with _jobs_lock:
+                job = _jobs.get(job_id)
+            if job:
+                _run_job(job)
+        except Exception:
+            log.exception("Job %s crashed the worker; continuing with the queue.",
+                          job_id)
+        finally:
+            _job_queue.task_done()
 
 
 # ---------------------------------------------------------------------------
@@ -250,11 +445,16 @@ def _worker() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     storage.init(SUMMARY_DB, SUMMARY_CSV)
+    if storage.p1_mode():
+        _recover_staged_jobs()
+        _recover_jobs()
     threading.Thread(
         target=storage.backfill_embeddings, daemon=True, name="embed-backfill"
     ).start()
     threading.Thread(target=_load_models, daemon=True, name="model-loader").start()
     threading.Thread(target=_worker,      daemon=True, name="job-worker").start()
+    if storage.p1_mode():
+        threading.Thread(target=_persist_maintenance, daemon=True, name="persist-maintenance").start()
 
     global _telegram
 
@@ -329,6 +529,8 @@ def health():
             "ollama_model":  OLLAMA_MODEL,
             "ollama_host":   OLLAMA_HOST,
             "queue_depth":   _job_queue.qsize(),
+            "accepting_submissions": (__import__("recovery").accepting_submissions(storage._db_path) if storage.p1_mode() else True),
+            "drain": (__import__("recovery").drain_status(storage._db_path) if storage.p1_mode() else None),
             "active_job_id": _active_job_id,
             "jobs":          counts,
             "telegram":      _telegram.connection_status() if _telegram else None,
@@ -358,9 +560,29 @@ def _submit_job(
     """Create, store, and enqueue a job.
 
     Called by both the HTTP endpoint and the Telegram bot so neither
-    needs to reach the other over HTTP.
+    needs to reach the other over HTTP. On a P1 database the durable row is
+    written first and only a successful write is queued, so a job can never
+    exist in memory alone. A post that already has an active job returns that
+    job instead of starting a second one.
     """
-    job_id    = uuid.uuid4().hex[:12]
+    job_id = uuid.uuid4().hex[:12]
+    if storage.p1_mode():
+        import recovery
+        if storage_p1.create_job.__module__ != "storage_p1":
+            created = storage_p1.create_job(job_id, storage_p1.OWNER_ID, rs.post_key(url), url)
+        else:
+            created = recovery.create_job(job_id, storage_p1.OWNER_ID,
+                                         rs.post_key(url), url, storage._db_path)
+        if not created["created"]:
+            with _jobs_lock:
+                existing = _jobs.get(created["job_id"])
+            if existing is None:
+                raise RuntimeError(
+                    f"a job for this post is already {created['status']} "
+                    f"({created['job_id']})")
+            return existing
+        job_id = created["job_id"]
+
     queue_pos = _job_queue.qsize() + (1 if _active_job_id else 0)
     job       = Job(
         job_id=job_id, url=url, queue_position=queue_pos,
@@ -375,11 +597,16 @@ def _submit_job(
 
 @app.post("/summarize", status_code=202, summary="Submit a reel URL for summarisation")
 def submit(body: SummarizeRequest):
+    if storage.p1_mode() and not __import__("recovery").accepting_submissions(storage._db_path):
+        raise HTTPException(status_code=503, detail="Submissions are temporarily frozen.")
     if not _models_ready.is_set():
         raise HTTPException(status_code=503, detail="Models are still loading — wait a moment and try again.")
     if _models_error:
         raise HTTPException(status_code=503, detail=f"Model loading failed: {_models_error}")
-    job = _submit_job(body.url)
+    try:
+        job = _submit_job(body.url)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     return {
         "job_id":         job.job_id,
         "status":         "pending",
@@ -412,6 +639,39 @@ def list_jobs(status: Optional[str] = Query(default=None, description="Filter by
 
 
 # ---------------------------------------------------------------------------
+class FreezeRequest(BaseModel):
+    accepting: bool
+
+
+@app.post("/admin/submission-freeze")
+def submission_freeze(body: FreezeRequest, request: Request, authorization: str = Header(default="")):
+    import hmac
+    if request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(status_code=403)
+    expected = os.getenv("ADMIN_TOKEN", "")
+    if not expected or not hmac.compare_digest(authorization, f"Bearer {expected}"):
+        raise HTTPException(status_code=401)
+    if not storage.p1_mode():
+        raise HTTPException(status_code=503)
+    import recovery
+    recovery.set_accepting_submissions(storage._db_path, body.accepting)
+    return {"accepting_submissions": body.accepting}
+
+
+@app.post("/admin/notifications/{notification_id}/retry")
+def retry_failed_notification(notification_id: str, request: Request, authorization: str = Header(default="")):
+    import hmac
+    if request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(status_code=403)
+    expected = os.getenv("ADMIN_TOKEN", "")
+    if not expected or not hmac.compare_digest(authorization, f"Bearer {expected}"):
+        raise HTTPException(status_code=401)
+    import recovery
+    if not recovery.retry_notification(notification_id, storage._db_path):
+        raise HTTPException(status_code=404, detail="Failed notification not found")
+    return {"notification_id": notification_id, "status": "pending"}
+
+
 # Helpers
 # ---------------------------------------------------------------------------
 

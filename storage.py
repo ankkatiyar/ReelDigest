@@ -25,16 +25,21 @@ import os
 import re
 import sqlite3
 import threading
+from typing import Optional
 
 import numpy as np
 import requests
 
 import reel_summarizer as rs
+import storage_p1
 
 log =logging.getLogger(__name__)
 
 _db_path: str = ""
 _csv_path: str = ""
+# Set by init(): a P1 database owns the job lifecycle, so persist() settles the
+# job row instead of inserting a second, unowned summary.
+_p1_mode = False
 _lock = threading.Lock()
 
 _OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
@@ -88,7 +93,7 @@ def _connect():
 
 def init(db_path: str, csv_path: str) -> None:
     """Create the DB table and CSV header if they don't exist yet."""
-    global _db_path, _csv_path
+    global _db_path, _csv_path, _p1_mode
     _db_path, _csv_path = db_path, csv_path
     try:
         with _connect() as conn:
@@ -156,10 +161,15 @@ def init(db_path: str, csv_path: str) -> None:
                   AND job_id NOT IN (SELECT job_id FROM summaries_fts)
                 """
             )
+            _p1_mode = storage_p1._is_p1(conn)
+        if _p1_mode:
+            import recovery
+            recovery.ensure_schema(_db_path)
         if not os.path.exists(_csv_path) or os.path.getsize(_csv_path) == 0:
             with open(_csv_path, "w", newline="", encoding="utf-8") as f:
                 csv.writer(f).writerow(_CSV_COLUMNS)
-        log.info("Summary archive ready: %s + %s", _db_path, _csv_path)
+        log.info("Summary archive ready (%s schema): %s + %s",
+                 "P1" if _p1_mode else "legacy", _db_path, _csv_path)
     except Exception as exc:
         log.exception("Storage init failed (summaries will not be saved): %s", exc)
 
@@ -195,20 +205,57 @@ def embed(text: str, kind: str = "document"):
         return None
 
 
-def persist(job) -> None:
+def p1_mode() -> bool:
+    """True when init() found the P1 schema (a jobs table + owned summaries)."""
+    return _p1_mode
+
+
+def persist(job, outcome: Optional[str] = None) -> dict:
     """Write one finished job to SQLite and append it to the CSV.
 
     Duck-typed on the Job dataclass — reads the transcript and OCR text from
     the internal _transcript / _ocr_text attributes set by the worker.
     Called once per job from the worker thread; never raises.
+
+    outcome defaults to job.status, and is passed explicitly by the worker so
+    the job can keep reporting 'processing' until the write commits.
+
+    Returns {"committed": bool, "backoff_s": int | None}. committed says
+    whether the archive actually holds the result: the worker must not report
+    a job as finished when it is False. backoff_s is set when the archive
+    parked the job for an automatic retry.
+
+    A P1 database already holds the job row, so the summary is written by
+    storage_p1.finalize_job(); if that fails the attempt stays open and
+    recover_interrupted() retries it on the next start.
     """
+    outcome = outcome or job.status
     if not _db_path:
-        return
+        return {"committed": False, "backoff_s": None}
+
+    if _p1_mode and getattr(job, "_use_staged_persist", False):
+        import recovery
+        settled = recovery.retry_persist(job, _db_path)
+        if settled["committed"]:
+            _append_csv(job, outcome)
+        return settled
+
+    if _p1_mode:
+        committed, backoff_s = False, None
+        with _lock:
+            try:
+                backoff_s = _settle_p1(job, outcome).get("backoff_s")
+                committed = True
+            except Exception as exc:
+                log.exception("Failed to settle job %s in DB: %s", job.job_id, exc)
+            _append_csv(job, outcome)
+        return {"committed": committed, "backoff_s": backoff_s}
 
     # Embed before taking the lock — it is a network call to Ollama.
-    vector = embed(job.summary) if job.status == "done" else None
+    vector = embed(job.summary) if outcome == "done" else None
 
     with _lock:
+        committed = True
         try:
             with _connect() as conn:
                 conn.execute(
@@ -221,7 +268,7 @@ def persist(job) -> None:
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        job.job_id, job.url, job.status, job.summary,
+                        job.job_id, job.url, outcome, job.summary,
                         getattr(job, "_transcript", None),
                         getattr(job, "_ocr_text", None),
                         job.error, job.elapsed_s, job.retries_used,
@@ -231,7 +278,7 @@ def persist(job) -> None:
                         rs.post_key(job.url),
                     ),
                 )
-                if job.status == "done":
+                if outcome == "done":
                     conn.execute(
                         "DELETE FROM summaries_fts WHERE job_id = ?", (job.job_id,)
                     )
@@ -247,16 +294,40 @@ def persist(job) -> None:
                         ),
                     )
         except Exception as exc:
+            committed = False
             log.exception("Failed to write job %s to DB: %s", job.job_id, exc)
 
-        try:
-            with open(_csv_path, "a", newline="", encoding="utf-8") as f:
-                csv.writer(f).writerow([
-                    job.created_at, job.finished_at, job.status, job.url,
-                    job.elapsed_s, job.retries_used, job.summary or "", job.error or "",
-                ])
-        except Exception as exc:
-            log.exception("Failed to append job %s to CSV: %s", job.job_id, exc)
+        _append_csv(job, outcome)
+    return {"committed": committed, "backoff_s": None}
+
+
+def _settle_p1(job, outcome: str) -> dict:
+    """Write this job's result onto the row the P1 schema already keeps for it."""
+    return storage_p1.finalize_job(
+        job.job_id,
+        "success" if outcome == "done" else "failure",
+        summary=job.summary,
+        error=job.error,
+        transcript=getattr(job, "_transcript", None),
+        ocr_text=getattr(job, "_ocr_text", None),
+        url=job.url,
+        post_key=rs.post_key(job.url),
+        elapsed_s=job.elapsed_s,
+        finished_at=job.finished_at,
+        db_path=_db_path,
+        permanent=getattr(job, "_permanent", False),
+    )
+
+
+def _append_csv(job, outcome: str) -> None:
+    try:
+        with open(_csv_path, "a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow([
+                job.created_at, job.finished_at, outcome, job.url,
+                job.elapsed_s, job.retries_used, job.summary or "", job.error or "",
+            ])
+    except Exception as exc:
+        log.exception("Failed to append job %s to CSV: %s", job.job_id, exc)
 
 
 def backfill_embeddings() -> int:
@@ -302,6 +373,14 @@ def backfill_embeddings() -> int:
     return done
 
 
+def _owner_id_for_chat(conn, chat_id: int) -> Optional[str]:
+    """Resolve Telegram identity to durable owner identity, or None."""
+    row = conn.execute(
+        "SELECT user_id FROM user_identities WHERE provider='telegram'"
+        " AND external_id = ?", (str(chat_id),)).fetchone()
+    return row[0] if row else None
+
+
 def _fts_query(text: str) -> str:
     """Turn free text into a safe FTS5 MATCH expression, or "" if nothing useful.
 
@@ -328,13 +407,17 @@ def search(chat_id: int, query: str, limit: int = 5) -> list[dict]:
         return []
     try:
         with _connect() as conn:
+            owner_id = _owner_id_for_chat(conn, chat_id) if _p1_mode else None
+            if _p1_mode and not owner_id:
+                return []
+            owner_clause = "s.owner_id = ?" if _p1_mode else "(s.chat_id = ? OR s.chat_id IS NULL)"
+            owner_param = owner_id if _p1_mode else chat_id
             rows = conn.execute(
                 """
                 SELECT job_id, url, summary, elapsed_s, finished_at, embedding
-                FROM summaries
-                WHERE status = 'done' AND (chat_id = ? OR chat_id IS NULL)
-                """,
-                (chat_id,),
+                FROM summaries s
+                WHERE status = 'done' AND """ + owner_clause,
+                (owner_param,),
             ).fetchall()
 
             match = _fts_query(query)
@@ -348,11 +431,11 @@ def search(chat_id: int, query: str, limit: int = 5) -> list[dict]:
                         JOIN summaries s ON s.job_id = f.job_id
                         WHERE summaries_fts MATCH ?
                           AND s.status = 'done'
-                          AND (s.chat_id = ? OR s.chat_id IS NULL)
+                          AND """ + owner_clause + """
                         ORDER BY bm25(summaries_fts)
                         LIMIT ?
                         """,
-                        (match, chat_id, limit * 4),
+                        (match, owner_param, limit * 4),
                     ).fetchall()
                 }
 
@@ -410,15 +493,20 @@ def find_done(chat_id: int, url: str):
     key = rs.post_key(url)
     try:
         with _connect() as conn:
+            owner_id = _owner_id_for_chat(conn, chat_id) if _p1_mode else None
+            if _p1_mode and not owner_id:
+                return None
+            owner_clause = "owner_id = ?" if _p1_mode else "(chat_id = ? OR chat_id IS NULL)"
+            owner_param = owner_id if _p1_mode else chat_id
             rows = conn.execute(
                 """
                 SELECT job_id, url, summary, elapsed_s, finished_at, post_key
                 FROM summaries
                 WHERE status = 'done'
-                  AND (chat_id = ? OR chat_id IS NULL)
+                  AND """ + owner_clause + """
                 ORDER BY finished_at DESC
                 """,
-                (chat_id,),
+                (owner_param,),
             ).fetchall()
         for row in rows:
             if row["post_key"] is None:
@@ -443,16 +531,21 @@ def recent(chat_id: int, limit: int = 5) -> list[dict]:
         return []
     try:
         with _connect() as conn:
+            owner_id = _owner_id_for_chat(conn, chat_id) if _p1_mode else None
+            if _p1_mode and not owner_id:
+                return []
+            owner_clause = "owner_id = ?" if _p1_mode else "(chat_id = ? OR chat_id IS NULL)"
+            owner_param = owner_id if _p1_mode else chat_id
             rows = conn.execute(
                 """
                 SELECT url, summary, elapsed_s, finished_at
                 FROM summaries
                 WHERE status = 'done'
-                  AND (chat_id = ? OR chat_id IS NULL)
+                  AND """ + owner_clause + """
                 ORDER BY finished_at DESC
                 LIMIT ?
                 """,
-                (chat_id, limit),
+                (owner_param, limit),
             ).fetchall()
         return [dict(r) for r in rows]
     except Exception as exc:
