@@ -21,6 +21,22 @@ The server starts at `http://0.0.0.0:8000`, or whatever `PORT` is set to in
 The Telegram bot starts automatically if `TELEGRAM_TOKEN` is set in `.env`,
 and keeps retrying in the background until it can reach Telegram.
 
+On a P1 archive, `recovery.py` adds durable result staging, finalization retries,
+a Telegram notification outbox, and persistent submission admission. The local
+`POST /admin/submission-freeze` endpoint accepts `{"accepting": false}` and
+requires `Authorization: Bearer <ADMIN_TOKEN>` from localhost. `/health` reports
+submission and drain state. Set `ADMIN_TOKEN` only when this control is deployed;
+do not expose the token in logs or command output. ReelDigest supports exactly
+one application process: its in-memory queue, single worker and Telegram poller
+are not multi-process safe. The scheduled task must not be used to launch a
+second instance; SQLite constraints protect durable rows, not queue duplication.
+
+Failed outbox notifications remain visible in `/health` with their last error.
+An authorised localhost operator can retry one with
+`POST /admin/notifications/<notification_id>/retry` using the same admin token.
+Exhausted delivery is not guaranteed; a crash after Telegram accepts a message
+but before it is marked sent can produce a duplicate.
+
 ## Start automatically at login
 
 A scheduled task named **ReelDigest Server** runs the server hidden in the
@@ -136,7 +152,7 @@ Supported URL patterns:
 | Command | Description |
 |---|---|
 | `/start` | Welcome message and usage |
-| `/last` | Live status of your most recent job (in-memory — forgets on restart) |
+| `/last` | Live status of your most recent job, including durable open jobs after restart |
 | `/status` | Telegram connection, server health, model status, queue depth |
 | `/history` | Last 5 completed summaries (read from the archive — survives restarts) |
 | `/search` | Search your saved summaries (`/search algo trading`) |
@@ -181,6 +197,43 @@ ollama pull nomic-embed-text
 Without it, search silently falls back to keyword-only matching (it never
 fails a job). Existing summaries are embedded automatically in the background
 the next time the server starts.
+
+## P1 migration and recovery
+
+The deployed archive uses the P1 schema. `storage_p1.py` is the one-shot
+migration utility; it is not part of normal server startup. It assigns archive
+ownership, deduplicates completed summaries and creates the durable-job,
+result-recovery, notification-outbox and application-settings tables.
+
+Before any migration, stop the single application process and verify that no
+SQLite writers remain. Take an independent SQLite `Connection.backup()` copy
+and verify its integrity and logical contents. Keep that backup unchanged.
+The migration also creates its own timestamped backup beside the target.
+
+A dry run is the default, but it is not completely read-only on a legacy
+database: it may add missing `chat_id`, `embedding` and `post_key` columns and
+backfill post keys. Never point the utility at the live database unless that
+is the intended migration. `--apply` is required for changes and `--allow-live`
+explicitly authorises the configured live target.
+
+```powershell
+.\venv\Scripts\python.exe storage_p1.py D:\ReelDigest\reeldigest.db `
+  --apply --allow-live --telegram <OWNER_CHAT_ID>
+```
+
+After migration, verify row/status counts, ownership, FTS contents, embeddings,
+foreign keys, required indexes and `PRAGMA integrity_check`. Rollback restores
+a pre-P1 backup and intentionally discards later P1-only job/recovery tables;
+post-migration activity must be preserved separately and reprocessed if needed:
+
+```powershell
+.\venv\Scripts\python.exe storage_p1.py D:\ReelDigest\reeldigest.db `
+  --rollback-to D:\ReelDigest\backups\<verified-backup>
+```
+
+The integrated application can still start against a restored legacy archive.
+Use a separate controlled migration window; these commands are not ordinary
+runtime operations.
 
 **How matching works.** Two retrievers run and are merged:
 

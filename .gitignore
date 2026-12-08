@@ -11,6 +11,7 @@ reel_summaries*.csv
 
 # summary archive (contains real reel content, never commit)
 *.db
+*.db.pre-*
 
 # temp dirs created during runs
 reels_*/
