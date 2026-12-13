@@ -1,6 +1,9 @@
 # ReelDigest delivery roadmap
 
-Last updated: 2026-12-08. Target release: 2026-12-26. Contingency: 2026-12-27.
+Last updated: 2026-12-13. Target release: 2026-12-27. Contingency: 2026-12-28.
+
+Re-planned 2026-12-13: Phase 2 closed one day late (I-015); every later phase
+moves by one day. Original targets are kept in each phase for comparison.
 
 Dates are working targets, not evidence of completion. A phase is complete only
 when its deliverable works and its verification is recorded.
@@ -34,15 +37,15 @@ Target: 2026-12-10.
 Exit: new items retain timestamped evidence; existing records still work; the
 data-availability report determines backfill feasibility.
 
-## Phase 2 — Enrichment design and model selection
+## Phase 2 — Enrichment design and model selection (completed)
 
-Target: 2026-12-11 to 2026-12-12.
+Target: 2026-12-11 to 2026-12-12; completed: 2026-12-13 (D-008).
 
 - Propose 12–16 broad categories plus `Uncategorised / Other`.
 - Define bounded categories, topics, optional tags, content type, key points,
   claims, recommendations, entities, confidence and provenance.
 - Define evidence requirements per field; never invent timestamps.
-- Benchmark two local models and compare separate versus merged enrichment.
+- Benchmark two local models (separate-versus-merged comparison dropped, D-008).
 - Measure category quality, structured-output validity, evidence and latency.
 - Propose additive schema with separate automatic and override values.
 
@@ -50,7 +53,7 @@ Exit: owner approves taxonomy, model approach, latency ceiling and schema.
 
 ## Phase 3 — Enrichment for new submissions
 
-Target: 2026-12-13 to 2026-12-15.
+Target: 2026-12-13 to 2026-12-16 (originally 2026-12-15).
 
 - Add separately recoverable enrichment after extraction/summarisation.
 - Never rerun download, Whisper or OCR for an enrichment retry.
@@ -65,7 +68,7 @@ jobs, retries, ownership or notifications.
 
 ## Phase 4 — Secure read-only web library
 
-Target: 2026-12-16 to 2026-12-18.
+Target: 2026-12-17 to 2026-12-19 (originally 2026-12-16 to 2026-12-18).
 
 - Authenticated owner-only browser access.
 - Responsive list, detail, evidence and source views.
@@ -76,7 +79,7 @@ Exit: the owner can browse and search the complete library on desktop/phone.
 
 ## Phase 5 — Editing, collections and related content
 
-Target: 2026-12-19 to 2026-12-21.
+Target: 2026-12-20 to 2026-12-22 (originally 2026-12-19 to 2026-12-21).
 
 - Edit categories/topics and reset to automatic values.
 - Preserve overrides across re-enrichment.
@@ -88,7 +91,7 @@ Exit: corrections persist, collections are useful and relationships are clear.
 
 ## Phase 6 — Backfill, hardening and release candidate
 
-Target: 2026-12-22 to 2026-12-24.
+Target: 2026-12-23 to 2026-12-25 (originally 2026-12-22 to 2026-12-24).
 
 - Idle-only, resumable, idempotent backfill with new submissions taking priority.
 - Return control after each item; no uninterrupted batch loop.
@@ -99,14 +102,14 @@ Exit: owner accepts the release candidate.
 
 ## Phase 7 — Release and stabilisation
 
-Target: 2026-12-25 to 2026-12-26.
+Target: 2026-12-26 to 2026-12-27 (originally 2026-12-25 to 2026-12-26).
 
 - Deploy the approved release.
 - Verify Telegram, web access, search, editing and recovery.
 - Start controlled backfill and monitor failures/latency.
 - Complete handover documentation and the post-release backlog.
 
-2026-12-27 is reserved for release-blocking fixes and owner acceptance, not new
+2026-12-28 is reserved for release-blocking fixes and owner acceptance, not new
 features.
 
 ## Scope protection under delay

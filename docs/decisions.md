@@ -55,3 +55,41 @@ Every development phase ends with verification, updated project records and a
 commit containing its implementation and documentation. The next phase starts
 only after that closure is reported. Production restart, migration and push
 remain separately controlled operations and are not implied by a phase commit.
+
+## D-007 — The release stays owner-only
+
+Date: 2026-12-13
+
+The owner considered making ReelDigest publicly usable, including through
+Telegram Serverless, and chose to keep this release owner-only. Telegram
+Serverless (JavaScript-only V8 sandbox, no packages, binaries or filesystem)
+cannot run download, Whisper, OCR or Ollama; a public service on this machine
+would be limited by one CPU worker, would download with the owner's personal
+platform cookies and would hold other people's data. Self-hosted distribution
+and a hosted service remain possible later directions; neither is planned.
+Telegram Mini App authentication may be reconsidered for Phase 4 phone access.
+
+## D-008 — Phase 2 enrichment gate
+
+Date: 2026-12-13
+
+The owner approved the recommendations in `enrichment-design.md`:
+
+- Model and mode: `gemma4:e4b` via Ollama with a JSON-schema `format`
+  (category, content-type and entity-type enums; required keys; list limits),
+  temperature 0.1, thinking off, `num_gpu=0`.
+- Evidence: numbered source segments; each key point, claim and recommendation
+  cites a segment; excerpts accepted only as normalised-exact or >=0.90
+  contiguous fuzzy matches within the cited segment and its successor. Match
+  kind is stored. Items failing evidence are failed enrichments, not repaired.
+- Latency ceiling: 300 s per enrichment call.
+- Taxonomy: the proposed 16 categories, unchanged for this release. The schema
+  enum prevents invented categories; finer distinctions inside the dominant
+  AI/technology area are carried by topics and tags. Category usefulness has
+  not been human-reviewed and is re-checked once enriched items are browsable.
+- Bounds: unchanged (3 secondary categories, 5 topics, 5 tags, 7 key points,
+  5 claims, 3 recommendations, 8 entities); revisited with the same review.
+- Storage: the additive `enrichments` table as proposed; overrides in a
+  separate table in Phase 5.
+- Enrichment is a separate call after summarisation; the merged-call
+  comparison is dropped.

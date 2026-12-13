@@ -1,7 +1,7 @@
 # Phase 2 enrichment design and benchmark
 
-Status: benchmark measured 2026-12-12/13 (UTC); awaiting the owner gate. This
-is a proposal until that gate; it does not change production behaviour.
+Status: approved at the owner gate on 2026-12-13 (D-008). Production behaviour
+is unchanged until Phase 3 ships.
 
 ## Evaluation set
 
@@ -79,7 +79,7 @@ the merged comparison is proposed for removal from the gate.
   Intelligence or Technology & Computing. One output invented `Cybersecurity`.
   No item was classified `Uncategorised / Other`.
 
-## Proposed for the owner gate
+## Gate recommendations (approved 2026-12-13, D-008)
 
 1. Model: `gemma4:e4b` with JSON-schema output, temperature 0.1, thinking off,
    CPU (`num_gpu=0`), evidence by segment citation as above.
@@ -92,7 +92,7 @@ the merged comparison is proposed for removal from the gate.
    them.
 5. Schema: as below.
 
-## Proposed storage schema
+## Storage schema (approved)
 
 Additive; no change to `summaries`, `jobs` or retry semantics.
 
@@ -120,4 +120,4 @@ them.
 Store enrichment separately from the original summary and extraction evidence.
 Keep automatic values, user overrides and provenance distinct. Do not change
 pipeline retry semantics or embeddings in this phase. No schema migration is
-authorised here; the DDL above is a proposal.
+authorised in this phase; Phase 3 adds the table idempotently at startup.

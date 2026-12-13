@@ -2,17 +2,24 @@
 
 Updated: 2026-12-13 (UTC).
 
-## Current phase: Phase 2 — benchmark measured, awaiting owner gate
+## Current phase: Phase 3 — enrichment for new submissions (not started)
 
-Target was 2026-12-12; slipped (I-015). The v2 harness cites numbered source
+Target 2026-12-13 to 2026-12-16. Implementation plan awaits owner approval.
+
+## Previous phase: Phase 2 — completed 2026-12-13
+
+Target was 2026-12-12; closed one day late (I-015). Gate approved (D-008). The v2 harness cites numbered source
 segments and accepts exact or ≥0.90 contiguous fuzzy excerpts only within the
 cited segment. `gemma4:e4b` with Ollama JSON-schema output was valid on 17/18
 items on CPU (median 63 s, max 266 s); `Qwen3.5:4b` was 3/18. Details in
 `evaluation.md`, recommendations and proposed DDL in `enrichment-design.md`.
 
-Owner decisions needed: taxonomy, model/output mode, 300 s latency ceiling,
-bounds, schema, dropping the merged-call comparison, and the product direction
-(owner-only vs public), which determines the re-plan of later phases.
+Gate decisions (D-008): gemma4:e4b with JSON-schema output on CPU, segment
+evidence rules, 300 s ceiling, taxonomy and bounds unchanged, additive
+`enrichments` table, separate enrichment call. Product direction: owner-only
+(D-007). Later phases re-planned one day later; release target 2026-12-27.
+The benchmark harness stays in scratch (hardcoded paths, private data nearby);
+Phase 3 ports the segmenting and evidence validator into the repo with tests.
 
 ## Previous phase: evidence readiness complete in development
 
