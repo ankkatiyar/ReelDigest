@@ -121,3 +121,6 @@ Store enrichment separately from the original summary and extraction evidence.
 Keep automatic values, user overrides and provenance distinct. Do not change
 pipeline retry semantics or embeddings in this phase. No schema migration is
 authorised in this phase; Phase 3 adds the table idempotently at startup.
+
+Implemented in Phase 3 with the corrections recorded in D-009 (`owner_id TEXT`,
+`next_attempt_at`, a status index and a separate `enrichments_fts`).

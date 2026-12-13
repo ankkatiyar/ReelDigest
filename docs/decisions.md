@@ -93,3 +93,25 @@ The owner approved the recommendations in `enrichment-design.md`:
   separate table in Phase 5.
 - Enrichment is a separate call after summarisation; the merged-call
   comparison is dropped.
+
+## D-009 — Phase 3 enrichment implementation choices
+
+Date: 2026-12-13
+
+- Enrichment runs on the existing media worker, only when no job is queued, one
+  item per step. It never runs alongside Whisper or the summary call (I-014).
+- Work is discovered by an idle-time scan for done summaries without an
+  enrichment row, so normal, staged-recovery and persistence-retry completions
+  are covered without hooking each path.
+- Only summaries with a rowid above `app_settings.enrichment_since_rowid`
+  (recorded when enrichment first starts) are enriched automatically; the
+  existing archive is the Phase 6 backfill. Rowids avoid comparing legacy
+  local-naive and P1 UTC timestamps.
+- Approved DDL corrected: `owner_id` is TEXT (P1 `users.id`), `next_attempt_at`
+  holds retry backoff, an index serves the due-item query, and enriched text
+  goes in a separate `enrichments_fts` table so `summaries_fts` is not rebuilt.
+- Each attempt is one model call plus at most one repair request. Ollama errors
+  and timeouts retry after 60 s then 300 s, at most 3 attempts; a rejected
+  answer or missing source text fails at once. A `running` row left by a dead
+  process returns to `pending` at startup, or fails if its attempts are spent.
+- Enrichment is P1-only; legacy archives keep their previous behaviour.

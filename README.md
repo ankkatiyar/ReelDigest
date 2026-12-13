@@ -86,6 +86,8 @@ terminal will fail to bind port 8001. Stop the task first.
 | `server.py` | FastAPI server + async job queue + worker thread |
 | `bot.py` | Telegram bot (same process as server, starts via lifespan) |
 | `storage.py` | Summary archive: saves every finished job, and searches it |
+| `enrichment.py` | Categories, topics and evidence-checked key points for archived summaries |
+| `export_enrichments.py` | Read-only JSON/CSV export of enrichments for review |
 | `start.ps1` | Launcher: loads `.env` and runs server with venv Python |
 | `.env.example` | All config options documented with defaults |
 | `instagram_cookies.txt` | Your Instagram session (see setup below — gitignored) |
@@ -197,6 +199,26 @@ ollama pull nomic-embed-text
 Without it, search silently falls back to keyword-only matching (it never
 fails a job). Existing summaries are embedded automatically in the background
 the next time the server starts.
+
+## Enrichment
+
+On a P1 archive, each newly archived summary is also enriched: a primary and
+up to three secondary categories, topics, tags, content type, key points,
+claims, recommendations and entities. Every key point, claim and
+recommendation must quote the transcript/OCR segment it came from, or the
+enrichment is rejected. Enrichment runs on the same worker only while no job is
+waiting, uses `OLLAMA_MODEL`, and never changes or fails the summary. Enriched
+terms are keyword-searchable through the bot.
+
+Items archived before enrichment was first enabled are not enriched
+automatically (that is the later backfill). Set `ENRICHMENT_ENABLED=0` to turn
+it off. Review the results with:
+
+```powershell
+.\venv\Scripts\python.exe export_enrichments.py --format csv --out enrichments.csv
+```
+
+The export contains archive content and is gitignored.
 
 ## Project documentation for developers and AI assistants
 

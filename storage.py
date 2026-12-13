@@ -167,6 +167,11 @@ def init(db_path: str, csv_path: str) -> None:
         if _p1_mode:
             import recovery
             recovery.ensure_schema(_db_path)
+            try:
+                import enrichment
+                enrichment.ensure_schema(_db_path)
+            except Exception as exc:
+                log.exception("Enrichment schema unavailable: %s", exc)
         if not os.path.exists(_csv_path) or os.path.getsize(_csv_path) == 0:
             with open(_csv_path, "w", newline="", encoding="utf-8") as f:
                 csv.writer(f).writerow(_CSV_COLUMNS)
@@ -392,6 +397,11 @@ def _owner_id_for_chat(conn, chat_id: int) -> Optional[str]:
     return row[0] if row else None
 
 
+def _has_table(conn, name: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE name = ?", (name,)).fetchone() is not None
+
+
 def _fts_query(text: str) -> str:
     """Turn free text into a safe FTS5 MATCH expression, or "" if nothing useful.
 
@@ -449,6 +459,22 @@ def search(chat_id: int, query: str, limit: int = 5) -> list[dict]:
                         (match, owner_param, limit * 4),
                     ).fetchall()
                 }
+                if _p1_mode and _has_table(conn, "enrichments_fts"):
+                    keyword_hits |= {
+                        r["job_id"]
+                        for r in conn.execute(
+                            """
+                            SELECT f.job_id FROM enrichments_fts f
+                            JOIN summaries s ON s.job_id = f.job_id
+                            WHERE enrichments_fts MATCH ?
+                              AND s.status = 'done'
+                              AND """ + owner_clause + """
+                            ORDER BY bm25(enrichments_fts)
+                            LIMIT ?
+                            """,
+                            (match, owner_param, limit * 4),
+                        ).fetchall()
+                    }
 
         query_vec = embed(query, kind="query")
         # No query vector means Ollama is unreachable. Rather than return

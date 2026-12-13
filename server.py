@@ -71,6 +71,9 @@ PORT           = int(os.getenv("PORT", "8000"))
 HOST           = os.getenv("HOST", "0.0.0.0")
 SUMMARY_DB     = os.getenv("SUMMARY_DB",  "reeldigest.db")
 SUMMARY_CSV    = os.getenv("SUMMARY_CSV", "reel_summaries.csv")
+ENRICHMENT_ENABLED   = os.getenv("ENRICHMENT_ENABLED", "1").strip() == "1"
+ENRICHMENT_TIMEOUT_S = int(os.getenv("ENRICHMENT_TIMEOUT_S", "300"))
+ENRICHMENT_IDLE_S    = float(os.getenv("ENRICHMENT_IDLE_S", "30"))
 
 # ---------------------------------------------------------------------------
 # Job model
@@ -428,20 +431,52 @@ def _recover_jobs() -> None:
                  [r["job_id"] for r in rows])
 
 
+def _enrichment_on() -> bool:
+    return ENRICHMENT_ENABLED and storage.p1_mode()
+
+
+def _enrich_once() -> bool:
+    """Enrich one archived item; True if one was attempted. Never raises."""
+    import enrichment
+    try:
+        return enrichment.run_next(storage._db_path, OLLAMA_MODEL, OLLAMA_HOST,
+                                   OLLAMA_NUM_GPU, ENRICHMENT_TIMEOUT_S)
+    except Exception:
+        log.exception("Enrichment step crashed; the worker continues.")
+        return False
+
+
 def _worker() -> None:
+    """Serve media jobs; enrich archived items only while the queue is empty.
+
+    Enrichment shares this thread so it never competes with Whisper or the
+    summary call for RAM. A job that arrives mid-enrichment waits for that one
+    item (at most two model calls), never for a batch.
+    """
     _models_ready.wait()
+    wait = ENRICHMENT_IDLE_S
     while True:
-        job_id = _job_queue.get()
-        try:
-            with _jobs_lock:
-                job = _jobs.get(job_id)
-            if job:
-                _run_job(job)
-        except Exception:
-            log.exception("Job %s crashed the worker; continuing with the queue.",
-                          job_id)
-        finally:
-            _job_queue.task_done()
+        wait = _worker_step(wait)
+
+
+def _worker_step(wait: float) -> float:
+    """Run one queued job, or one enrichment if none arrives within `wait`.
+    Returns how long the next step should wait for a job."""
+    try:
+        job_id = _job_queue.get(timeout=wait if _enrichment_on() else None)
+    except queue.Empty:
+        return 0.1 if _enrich_once() else ENRICHMENT_IDLE_S
+    try:
+        with _jobs_lock:
+            job = _jobs.get(job_id)
+        if job:
+            _run_job(job)
+    except Exception:
+        log.exception("Job %s crashed the worker; continuing with the queue.",
+                      job_id)
+    finally:
+        _job_queue.task_done()
+    return wait
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +489,13 @@ async def lifespan(_app: FastAPI):
     if storage.p1_mode():
         _recover_staged_jobs()
         _recover_jobs()
+        if ENRICHMENT_ENABLED:
+            import enrichment
+            try:
+                enrichment.mark_start(storage._db_path)
+                enrichment.reset_interrupted(storage._db_path)
+            except Exception:
+                log.exception("Could not reset interrupted enrichments.")
     threading.Thread(
         target=storage.backfill_embeddings, daemon=True, name="embed-backfill"
     ).start()

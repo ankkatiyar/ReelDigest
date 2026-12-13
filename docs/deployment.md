@@ -35,6 +35,14 @@ Job `2aaf6d1b680a` subsequently completed on attempt 2 in 788.3 seconds. It
 produced 2,154 transcript characters, 7,071 OCR characters, a persisted summary
 and a Telegram outbox record marked `sent`.
 
+## Pending deployment: Phase 3 enrichment
+
+Not deployed. Deploying needs an owner-approved restart. On first start the
+additive `enrichments`/`enrichments_fts` tables are created and the enrichment
+start marker is recorded; existing summaries are not enriched. Rollback: set
+`ENRICHMENT_ENABLED=0` and restart; the new tables are inert. Take a verified
+backup before the restart as usual.
+
 ## Operations
 
 - Exactly one application process may run.

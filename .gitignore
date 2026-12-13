@@ -7,6 +7,8 @@ __pycache__/
 # output files (user-generated, don't commit)
 reel_summaries*.txt
 reel_summaries*.csv
+enrichments*.csv
+enrichments*.json
 *.mp4
 
 # summary archive (contains real reel content, never commit)

@@ -18,6 +18,7 @@ Updated: 2026-12-13. Use UTC for new entries.
 | I-012 | Open | Medium | Backfill could delay new submissions on the single worker | Idle-only scheduling and measured submission latency |
 | I-013 | Open | Medium | Notification delivery is not guaranteed after permanent outbox failure | Keep failed notifications visible; authorised manual retry |
 | I-014 | Open | High | Ollama model loads fail with HTTP 500 under memory pressure. 2026-12-12T23:05Z: 2.9 of 15.7 GB free with no model loaded; the production log shows repeated `Ollama returned 500` retries; v1 benchmark recorded 5 | Benchmarks run one model at a time and unload between models (0 call failures in v2). Find what holds memory before Phase 3 adds a second LLM call per job |
+| I-016 | Open | Low | A submission arriving while an enrichment is running waits for that item: typically about 1 minute on CPU, at worst two 300 s model calls | Accepted for the single-worker design (D-009); measure real submission delay after deployment |
 | I-015 | Resolved | Medium | Phase 2 missed its 2026-12-12 target. Causes: v1 benchmark validity 19.4%, a resume crash in the restarted harness that looked like a stall, Ollama memory pressure, and no surviving v1 results to diagnose from | v2 benchmark completed 2026-12-13. Revised: Phase 2 closes at the owner gate; all later phase dates (Phase 3 15 Dec … release 26 Dec) re-planned on 2026-12-13: Phase 2 closed that day (one day late) and every later phase moves one day; release 2026-12-27, contingency 2026-12-28 (`roadmap.md`) |
 
 ## Entry format

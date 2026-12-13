@@ -53,7 +53,8 @@ Exit: owner approves taxonomy, model approach, latency ceiling and schema.
 
 ## Phase 3 — Enrichment for new submissions
 
-Target: 2026-12-13 to 2026-12-16 (originally 2026-12-15).
+Target: 2026-12-13 to 2026-12-16 (originally 2026-12-15). Status 2026-12-13:
+implemented and verified in development (D-009); deployment awaits approval.
 
 - Add separately recoverable enrichment after extraction/summarisation.
 - Never rerun download, Whisper or OCR for an enrichment retry.

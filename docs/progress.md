@@ -2,9 +2,15 @@
 
 Updated: 2026-12-13 (UTC).
 
-## Current phase: Phase 3 — enrichment for new submissions (not started)
+## Current phase: Phase 3 — implemented and verified in development
 
-Target 2026-12-13 to 2026-12-16. Implementation plan awaits owner approval.
+Target 2026-12-13 to 2026-12-16. `enrichment.py` adds the D-008 enrichment as a
+separately recoverable stage on the idle media worker (D-009); enriched text is
+keyword-searchable, owner-scoped; `export_enrichments.py` gives a read-only
+JSON/CSV review export. Full suite: 209 tests pass (179 existing + 30 new).
+End-to-end on a scratch copy of the live archive with gemma4:e4b on CPU: 2/2
+items enriched on the first attempt (91 s incl. model load, 66 s), summaries
+unchanged. Not deployed: production restart needs owner approval.
 
 ## Previous phase: Phase 2 — completed 2026-12-13
 

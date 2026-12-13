@@ -67,6 +67,16 @@ Notes:
 - Human category review is pending (`phase2-category-review.md`, scratch only).
 - Harness and raw results are in the session scratch area, not Git.
 
+## Phase 3 verification (2026-12-13)
+
+- Full suite: 209 tests passed (179 existing + 30 enrichment tests covering
+  evidence matching, bounds, repair, backoff, interruption, failure isolation,
+  no pipeline rerun, worker priority, owner-scoped search and export).
+- End-to-end on a backup-API copy of the live archive (production untouched):
+  the 2 newest done items enriched on attempt 1 in 90.9 s (incl. model load)
+  and 65.7 s; 29 of 30 excerpts exact, 1 fuzzy; summaries byte-identical;
+  2 FTS rows; CSV export produced both rows.
+
 ## Reporting format
 
 For each run record UTC date, dataset version, model, prompt/enrichment version,

@@ -24,6 +24,9 @@ specifically for working preferences, conventions, and Git rules.
   text is routed to search; a message with several links goes to
   `_queue_batch` (one combined reply). A startup failure is logged, not fatal — the REST
   API still comes up.
+- **`enrichment.py`** — Phase 3 enrichment: bounded metadata with
+  segment-cited evidence, run by the media worker only while its queue is
+  empty. Durable state in `enrichments`; never touches `summaries`/`jobs`.
 - **`storage.py`** — summary archive. Persists every finished job to SQLite +
   CSV, and serves it back: `recent()` for /history, `search()` for questions
   (FTS5 keyword + `nomic-embed-text` cosine, filtered by relevance floors).
