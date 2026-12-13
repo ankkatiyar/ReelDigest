@@ -1,8 +1,20 @@
 # ReelDigest progress
 
-Updated: 2026-12-08 (UTC).
+Updated: 2026-12-13 (UTC).
 
-## Current phase: evidence readiness complete in development
+## Current phase: Phase 2 — benchmark measured, awaiting owner gate
+
+Target was 2026-12-12; slipped (I-015). The v2 harness cites numbered source
+segments and accepts exact or ≥0.90 contiguous fuzzy excerpts only within the
+cited segment. `gemma4:e4b` with Ollama JSON-schema output was valid on 17/18
+items on CPU (median 63 s, max 266 s); `Qwen3.5:4b` was 3/18. Details in
+`evaluation.md`, recommendations and proposed DDL in `enrichment-design.md`.
+
+Owner decisions needed: taxonomy, model/output mode, 300 s latency ceiling,
+bounds, schema, dropping the merged-call comparison, and the product direction
+(owner-only vs public), which determines the re-plan of later phases.
+
+## Previous phase: evidence readiness complete in development
 
 Archive inventory: 203 rows (201 completed, 2 failed); every completed item has
 OCR text, a source URL and post key, and 172 have transcripts. No legacy item

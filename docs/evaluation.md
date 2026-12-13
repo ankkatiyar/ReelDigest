@@ -1,6 +1,6 @@
 # Evaluation register
 
-Updated: 2026-12-08.
+Updated: 2026-12-13 (UTC).
 
 ## Current baseline
 
@@ -14,8 +14,8 @@ Updated: 2026-12-08.
   3 YouTube. Existing rows have no persisted media paths or timestamped
   transcript segments, so initial backfill can use stored text without promising
   timestamp citations for legacy items.
-- Enrichment evaluation dataset: not yet created.
-- Enrichment model benchmark: not yet run.
+- Enrichment evaluation dataset: `evaluation-v1`, 18 items, created 2026-12-08.
+- Enrichment model benchmark: runs v1–v2c below (2026-12-08 to 2026-12-13).
 - Web library retrieval benchmark: not yet run.
 
 ## Initial evaluation set
@@ -39,6 +39,33 @@ claims. Expand to approximately 50 only when release confidence requires it.
 | Original summary | Not materially reduced; survives enrichment failure |
 | Job behaviour | Enrichment failure never fails the original processing job |
 | Latency | Reported separately from extraction and summarisation |
+
+## Enrichment runs (dataset `evaluation-v1`, 18 items, stored text only)
+
+| Run | UTC | Model | Mode | Valid | Failures | Latency s (median / p90 / max) |
+|---|---|---|---|---|---|---|
+| v1 | 2026-12-08 | both | exact evidence, `json`, first 6,000 chars | 7/36 reported | unmatched evidence 14, Ollama 500 ×5, bounds 10 (reported) | 12–87 reported |
+| v2a | 2026-12-12 | gemma4:e4b | segments, `json`, **GPU (unintended)** | 17/18 | invented category + 1 excerpt (same item) | 7.8 / 9.7 / 93 |
+| v2a | 2026-12-12 | Qwen3.5:4b | segments, `json`, GPU (unintended) | 3/18 | bounds 11 items, truncated JSON 4, evidence 2 | 22.9 / 33.9 / 39.9 |
+| v2b | 2026-12-12 | gemma4:e4b | segments, `json`, CPU | 15/18 | missing fields/confidence 2, invented category 1 | 53.6 / 84.4 / 122.5 |
+| v2c | 2026-12-12/13 | gemma4:e4b | segments, JSON schema, CPU | 17/18 | 1 unmatched excerpt | 62.9 / 123.0 / 266.0 |
+
+Notes:
+
+- v1 figures were reported by the previous session; only 1 of its 36 records
+  survives on disk, so they cannot be re-derived. The restarted v1 harness
+  crashed on resume (it built a set of dicts), which looked like a stall.
+- v2a omitted `num_gpu`, so Ollama used the GPU (~155 tok/s for gemma4); its
+  latencies do not represent production. Validity is still informative.
+  v2b/v2c pass `num_gpu=0`, like production (~24 tok/s).
+- Same prompt at temperature 0.1 produced different failing items between v2a
+  and v2b; primary categories matched across v2a, v2b and v2c for all 18.
+- v2c's 266 s maximum is the 16,761-character item (87 s in v2b); the slowdown
+  is not explained and may be memory contention.
+- Evidence match kinds, gemma4 across v2a–v2c: 754 exact, 11 fuzzy (≥0.90),
+  2 unmatched.
+- Human category review is pending (`phase2-category-review.md`, scratch only).
+- Harness and raw results are in the session scratch area, not Git.
 
 ## Reporting format
 

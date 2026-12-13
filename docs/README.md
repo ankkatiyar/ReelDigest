@@ -6,6 +6,7 @@ Start here when joining the project or resuming development.
 |---|---|
 | `product-vision.md` | Product purpose, principles, release direction and deferred scope |
 | `roadmap.md` | Dated delivery phases, dependencies, acceptance and scope protection |
+| `enrichment-design.md` | Phase 2 taxonomy, evidence rules and benchmark proposal |
 | `progress.md` | Current implementation status and next actions |
 | `decisions.md` | Accepted architectural and development decisions |
 | `deployment.md` | Production state, operational evidence and backup guidance |
