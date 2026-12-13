@@ -35,13 +35,25 @@ Job `2aaf6d1b680a` subsequently completed on attempt 2 in 788.3 seconds. It
 produced 2,154 transcript characters, 7,071 OCR characters, a persisted summary
 and a Telegram outbox record marked `sent`.
 
-## Pending deployment: Phase 3 enrichment
+## Phase 3 enrichment deployment
 
-Not deployed. Deploying needs an owner-approved restart. On first start the
-additive `enrichments`/`enrichments_fts` tables are created and the enrichment
-start marker is recorded; existing summaries are not enriched. Rollback: set
-`ENRICHMENT_ENABLED=0` and restart; the new tables are inert. Take a verified
-backup before the restart as usual.
+Deployed 2026-12-13 at about 01:21Z (commit `0c7dd62`), owner-approved, with the
+server idle (queue 0, notifications drained). Pre-deployment backup:
+
+`D:\ReelDigest\backups\reeldigest-pre-p3-20261213T012028Z.db`
+
+Integrity and foreign-key checks passed; 213 done and 2 failed summaries,
+17 jobs. SHA-256:
+`cbf74176d4db12a19669fa102a611af687ee098d5901f97176036584da189f7e`.
+
+The verified listener (and its venv launcher) survived `Stop-ScheduledTask` and
+was stopped by PID; the task restarted the server and `/health` reported ready
+with Telegram connected. On startup the `enrichments`/`enrichments_fts` tables
+were created and `enrichment_since_rowid` was recorded as 229, so the existing
+archive is not enriched. First live enrichment: awaiting the next submission.
+
+Rollback: set `ENRICHMENT_ENABLED=0` and restart; the new tables are inert.
+Full rollback: restore the backup above (loses jobs submitted since).
 
 ## Operations
 
